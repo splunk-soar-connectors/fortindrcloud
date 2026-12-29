@@ -94,7 +94,9 @@ class FortiNDRCloudConnector(BaseConnector):
         try:
             api_key = config.get("api_key", "")
             domain = config.get("domain", "")
-            self.client = FncClient.get_api_client(name=INTEGRATION_NAME, api_token=api_key, domain=domain, logger=self.logger)
+            self.client = FncClient.get_api_client(
+                name=INTEGRATION_NAME, api_token=api_key, domain=domain, logger=self.logger
+            )
         except FncClientError as e:
             self.logger.error(f"FortiNDR Cloud Connector's initialization failed [ {e} ].")
             return self.set_status(phantom.APP_ERROR, str(e))
@@ -319,7 +321,9 @@ class FortiNDRCloudConnector(BaseConnector):
         self.logger.debug("Arguments retrieved.")
         return request_params
 
-    def validate_request(self, response, request_summary, exception, summary, action_result, request):
+    def validate_request(
+        self, response, request_summary, exception, summary, action_result, request
+    ):
         self.logger.info("Validating request.")
         # Check if the request failed
         if request_summary and hasattr(action_result, "add_debug_data"):
@@ -346,7 +350,9 @@ class FortiNDRCloudConnector(BaseConnector):
         if response is not None:
             action_result.add_data(response)
 
-        return action_result.set_status(phantom.APP_SUCCESS, f"{request} request successfully handled.")
+        return action_result.set_status(
+            phantom.APP_SUCCESS, f"{request} request successfully handled."
+        )
 
     def _send_to_splunk(self, detections: list):
         c = 0
@@ -400,9 +406,13 @@ class FortiNDRCloudConnector(BaseConnector):
                 _ = self.client.call_endpoint(endpoint=EndpointKey.GET_SENSORS, args=param)
                 self.save_progress("Request successfully completed.")
                 request_summary.update({"status": "SUCCESS"})
-                request_summary.update({"info": "Connection to the FortiNDR Cloud services successfully stablish."})
+                request_summary.update(
+                    {"info": "Connection to the FortiNDR Cloud services successfully stablish."}
+                )
             else:
-                self.logger.error(f"{request} request failed. [FncApiClient was not properly created.]")
+                self.logger.error(
+                    f"{request} request failed. [FncApiClient was not properly created.]"
+                )
                 request_summary.update({"status": "FAILURE"})
                 request_summary.update({"error": "FncApiClient was not properly created"})
                 exception = Exception("FncApiClient was not properly created")
@@ -418,7 +428,12 @@ class FortiNDRCloudConnector(BaseConnector):
 
         self.debug_print("Validating result.")
         return self.validate_request(
-            response=result, request_summary=request_summary, exception=exception, summary=summary, action_result=action_result, request=request
+            response=result,
+            request_summary=request_summary,
+            exception=exception,
+            summary=summary,
+            action_result=action_result,
+            request=request,
         )
 
     def _handle_on_poll(self, param):
@@ -464,7 +479,7 @@ class FortiNDRCloudConnector(BaseConnector):
             self.logger.info("Polling current detections.")
             for response in self.client.continuous_polling(context=context, args=params):
                 detections = response.get("detections", [])
-                detections = list(filter(lambda d: (d["account_uuid"] != TRAINING_ACC), detections))
+                detections = list(filter(lambda d: d["account_uuid"] != TRAINING_ACC, detections))
 
                 if detections:
                     rcs = self._send_to_splunk(detections=detections)
@@ -476,7 +491,7 @@ class FortiNDRCloudConnector(BaseConnector):
             params.update({"limit": HISTORY_LIMIT})
             for response in self.client.poll_history(context=h_context, args=params):
                 detections = response.get("detections", [])
-                detections = list(filter(lambda d: (d["account_uuid"] != TRAINING_ACC), detections))
+                detections = list(filter(lambda d: d["account_uuid"] != TRAINING_ACC, detections))
 
                 if detections:
                     rhs = self._send_to_splunk(detections=detections)
@@ -1147,7 +1162,9 @@ def main():
     argparser.add_argument("input_test_json", help="Input Test JSON file")
     argparser.add_argument("-u", "--username", help="username", required=False)
     argparser.add_argument("-p", "--password", help="password", required=False)
-    argparser.add_argument("-v", "--verify", action="store_true", help="verify", required=False, default=False)
+    argparser.add_argument(
+        "-v", "--verify", action="store_true", help="verify", required=False, default=False
+    )
 
     args = argparser.parse_args()
     session_id = None
