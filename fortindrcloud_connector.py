@@ -27,7 +27,6 @@ from phantom.base_connector import BaseConnector
 
 from fortindrcloud_consts import HISTORY_LIMIT, INTEGRATION_NAME, TRAINING_ACC
 
-
 # Usage of the consts file is recommended
 
 
