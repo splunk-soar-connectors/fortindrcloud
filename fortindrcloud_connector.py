@@ -13,9 +13,10 @@
 # either express or implied. See the License for the specific language governing permissions
 # and limitations under the License.
 
-import collections
 import json
 import sys
+from collections.abc import MutableMapping
+from time import monotonic
 
 import phantom.app as phantom
 import requests
@@ -30,14 +31,26 @@ from fortindrcloud_consts import HISTORY_LIMIT, INTEGRATION_NAME, TRAINING_ACC
 # Usage of the consts file is recommended
 
 
-class RetVal(tuple):
-    def __new__(cls, val1, val2):
-        return tuple.__new__(RetVal, (val1, val2))
+class DetectionPublishError(Exception):
+    pass
 
 
 class FncSplunkSOARLogger(FncClientLogger):
     def __init__(self, connector):
         self.connector = connector
+        self._api_token = None
+
+    def set_api_token(self, api_token: str):
+        self._api_token = api_token
+
+    def redact(self, message: str) -> str:
+        if not self._api_token:
+            return message
+        token = self._api_token
+        forms = {token, repr(token)[1:-1], json.dumps(token)[1:-1]}
+        for form in sorted(forms, key=len, reverse=True):
+            message = message.replace(form, "[REDACTED]")
+        return message
 
     def set_helper(self, connector):
         self.connector = connector
@@ -50,19 +63,19 @@ class FncSplunkSOARLogger(FncClientLogger):
             self.debug("Only debug level is supported.")
 
     def critical(self, log: str):
-        self.connector.error_print(log)
+        self.connector.error_print(self.redact(log))
 
     def error(self, log: str):
-        self.connector.error_print(log)
+        self.connector.error_print(self.redact(log))
 
     def warning(self, log: str):
-        self.connector.error_print(log)
+        self.connector.error_print(self.redact(log))
 
     def info(self, log: str):
-        self.connector.debug_print(log)
+        self.connector.debug_print(self.redact(log))
 
     def debug(self, log: str):
-        self.connector.debug_print(log)
+        self.connector.debug_print(self.redact(log))
 
 
 class FortiNDRCloudConnector(BaseConnector):
@@ -89,16 +102,28 @@ class FortiNDRCloudConnector(BaseConnector):
 
         self._state = self.load_state()
         config = self.get_config()
+        api_key = config.get("api_key")
+        if (
+            not isinstance(api_key, str)
+            or not api_key
+            or not api_key.isascii()
+            or not api_key.isprintable()
+            or " " in api_key
+        ):
+            message = "Enter a valid FortiNDR Cloud API token without whitespace."
+            self.logger.error(message)
+            return self.set_status(phantom.APP_ERROR, message)
 
+        self.logger.set_api_token(api_key)
         try:
-            api_key = config.get("api_key", "")
             domain = config.get("domain", "")
             self.client = FncClient.get_api_client(
                 name=INTEGRATION_NAME, api_token=api_key, domain=domain, logger=self.logger
             )
-        except FncClientError as e:
-            self.logger.error(f"FortiNDR Cloud Connector's initialization failed [ {e} ].")
-            return self.set_status(phantom.APP_ERROR, str(e))
+        except FncClientError:
+            message = "FortiNDR Cloud client initialization failed. Check the API token and domain."
+            self.logger.error(message)
+            return self.set_status(phantom.APP_ERROR, message)
 
         self.save_progress("FortiNDR Cloud Connector successfully initialized")
         self.logger.info("FortiNDR Cloud Connector successfully initialized")
@@ -108,15 +133,10 @@ class FortiNDRCloudConnector(BaseConnector):
         self.save_state(self._state)
         return phantom.APP_SUCCESS
 
-    def _map_severity(self, severity) -> int:
-        if severity == "high":
-            return "high"
-        elif severity == "moderate":
+    def _map_severity(self, severity) -> str:
+        if severity == "moderate":
             return "medium"
-        elif severity == "low":
-            return "low"
-        else:
-            return severity
+        return severity or "medium"
 
     def _map_confidence(self, confidence) -> int:
         if confidence == "high":
@@ -161,12 +181,9 @@ class FortiNDRCloudConnector(BaseConnector):
             status = detection["status"]
         if "uuid" in detection:
             uuid = detection["uuid"]
-        if "rule_primary_attack_id" in detection:
-            rule_primary_attack_id = detection["rule_primary_attack_id"]
-        if "rule_secondary_attack_id" in detection:
-            rule_secondary_attack_id = detection["rule_secondary_attack_id"]
-        if "rule_url" in detection:
-            rule_url = detection["rule_url"]
+        rule_primary_attack_id = detection.get("rule_primary_attack_id", "")
+        rule_secondary_attack_id = detection.get("rule_secondary_attack_id", "")
+        rule_url = detection.get("rule_url", "")
 
         # self.logger.debug(f"Creating Container for detection {uuid}.")
 
@@ -195,7 +212,7 @@ class FortiNDRCloudConnector(BaseConnector):
 
         return container
 
-    def _create_artifact(self, cid, detection):
+    def _create_artifact(self, detection):
         # Create a container and add necessary fields from the detection
         device_ip = ""
         sensor_id = ""
@@ -210,18 +227,15 @@ class FortiNDRCloudConnector(BaseConnector):
 
         if "device_ip" in detection:
             device_ip = detection["device_ip"]
-        if "sensor_id" in sensor_id:
+        if "sensor_id" in detection:
             sensor_id = detection["sensor_id"]
         if "rule_severity" in detection:
             rule_severity = self._map_severity(detection["rule_severity"])
         if "rule_confidence" in detection:
             rule_confidence = self._map_confidence(detection["rule_confidence"])
-        if "rule_primary_attack_id" in detection:
-            rule_primary_attack_id = detection["rule_primary_attack_id"]
-        if "rule_secondary_attack_id" in detection:
-            rule_secondary_attack_id = detection["rule_secondary_attack_id"]
-        if "rule_url" in detection:
-            rule_url = detection["rule_url"]
+        rule_primary_attack_id = detection.get("rule_primary_attack_id", "")
+        rule_secondary_attack_id = detection.get("rule_secondary_attack_id", "")
+        rule_url = detection.get("rule_url", "")
         if "rule_category" in detection:
             rule_category = detection["rule_category"]
         if "created" in detection:
@@ -235,11 +249,7 @@ class FortiNDRCloudConnector(BaseConnector):
         if "uuid" in detection:
             uuid = detection["uuid"]
 
-        # self.logger.debug(
-        #     f"Creating Artifact for detection {uuid} to be added in container {cid}.")
-
         artifact = {}
-        artifact["container_id"] = cid
 
         artifact["name"] = uuid
         artifact["label"] = "FNC_Detection"
@@ -292,7 +302,7 @@ class FortiNDRCloudConnector(BaseConnector):
         items = []
         for k, v in d.items():
             new_key = parent_key + sep + k if parent_key else k
-            if isinstance(v, collections.MutableMapping):
+            if isinstance(v, MutableMapping):
                 items.extend(self._flatten_nested_dict(v, new_key, sep=sep).items())
             elif type(v) is list:
                 continue
@@ -332,13 +342,13 @@ class FortiNDRCloudConnector(BaseConnector):
             action_result.update_summary(summary)
 
         if exception is not None:
-            em = f"The {request} request failed "
-            em += f"with message: {exception!s}."
+            error = self.logger.redact(str(exception))
+            em = f"The {request} request failed with message: {error}."
 
             self.save_progress(em)
             self.logger.error(em)
 
-            return RetVal(action_result.set_status(phantom.APP_ERROR, str(exception)), None)
+            return action_result.set_status(phantom.APP_ERROR, error)
 
         # Return success
         m = f"The {request} request was successfully completed."
@@ -354,38 +364,19 @@ class FortiNDRCloudConnector(BaseConnector):
         )
 
     def _send_to_splunk(self, detections: list):
-        c = 0
-        if detections and len(detections) > 0:
-            self.logger.debug(f"{len(detections)} containers will be created.")
-
-            cf = 0
-            af = 0
-            for d in detections:
-                c = c + 1
-                # logger.debug(f"creating container [{c} of {len(detections)}]")
-                container = self._create_container(d)
-                ret_val, message, cid = self.save_container(container)
-                if phantom.is_fail(ret_val):
-                    em = f"Unable to publish container for detection [{d['uuid']}]: ({message})"
-                    self.save_progress(em)
-                    self.logger.error(em)
-                    cf = cf + 1
-                else:
-                    artifact = self._create_artifact(cid, d)
-                    ret_val, message, aid = self.save_artifacts([artifact])
-                    if phantom.is_fail(ret_val):
-                        em = f"Unable to publish artifact for detection [{d['uuid']}]: ({message})"
-                        self.save_progress(em)
-                        self.logger.error(em)
-                        af = af + 1
-            tf = cf + af
-            if tf > 0:
-                em = f"{tf} of {len(detections)} containers failed to be correctly published."
-                if af > 0:
-                    em += f" {af} of them, where published without artifacts. The rest were not published at all."
-                self.logger.error(em)
-            self.logger.debug(f"[{c} of {len(detections)}] containers successfully published.")
-        return c
+        next_progress = monotonic() + 60
+        for detection in detections:
+            if monotonic() >= next_progress:
+                self.save_progress("Publishing FortiNDR Cloud detections.")
+                next_progress = monotonic() + 60
+            detection_id = detection["uuid"]
+            container = self._create_container(detection)
+            container["source_data_identifier"] = detection_id
+            container["artifacts"] = [self._create_artifact(detection)]
+            status, _, _ = self.save_container(container)
+            if phantom.is_fail(status):
+                raise DetectionPublishError("Unable to publish detection to SOAR.")
+        return len(detections)
 
     def _handle_test_connectivity(self, param):
         request = "Test Connectivity"
@@ -418,7 +409,7 @@ class FortiNDRCloudConnector(BaseConnector):
         except FncClientError as e:
             self.logger.error(f"{request} request failed. [{e!s}]")
             request_summary.update({"status": "FAILURE"})
-            request_summary.update({"error": str(e)})
+            request_summary.update({"error": self.logger.redact(str(e))})
             exception = e
 
         result = {"sensors": response}
@@ -450,7 +441,6 @@ class FortiNDRCloudConnector(BaseConnector):
         history = {}
         last_history = self._state.get("last_history", None)
         if last_history:
-            self.logger.info(f"Last history was: {last_history}.")
             history = json.loads(last_history)
 
         rcs = 0
@@ -473,6 +463,12 @@ class FortiNDRCloudConnector(BaseConnector):
             else:
                 self.logger.info("Initializing the Context")
                 h_context, context = self.client.get_splitted_context(params)
+                # Keep the original window even if this run fails before advancing it.
+                self._state.update(
+                    last_poll=context.get_checkpoint(),
+                    last_history=json.dumps(h_context.get_remaining_history()),
+                )
+                self.save_state(self._state)
 
             # Pull current detections
             self.logger.info("Polling current detections.")
@@ -481,19 +477,19 @@ class FortiNDRCloudConnector(BaseConnector):
                 detections = list(filter(lambda d: d["account_uuid"] != TRAINING_ACC, detections))
 
                 if detections:
-                    rcs = self._send_to_splunk(detections=detections)
+                    rcs += self._send_to_splunk(detections=detections)
             context.clear_args()
 
             # Pull next piece of the history data
             self.logger.info("Polling historical data.")
 
-            params.update({"limit": HISTORY_LIMIT})
+            params.update({"limit": HISTORY_LIMIT, "history_progress": self.save_progress})
             for response in self.client.poll_history(context=h_context, args=params):
                 detections = response.get("detections", [])
                 detections = list(filter(lambda d: d["account_uuid"] != TRAINING_ACC, detections))
 
                 if detections:
-                    rhs = self._send_to_splunk(detections=detections)
+                    rhs += self._send_to_splunk(detections=detections)
 
             h_context.clear_args()
 
@@ -509,16 +505,20 @@ class FortiNDRCloudConnector(BaseConnector):
             self._state["last_history"] = last_history
 
             self.logger.info(f"Last poll checkpoint set at {last_poll}")
-            self.logger.info(f"Last history checkpoint set at {last_history}")
+            self.logger.info(f"Last history checkpoint set at {history.get('start_date')}")
+        except (FncClientError, DetectionPublishError) as e:
+            error = self.logger.redact(str(e))
+            self.logger.error(f"Unable to complete detection polling. [{error}]")
+            return action_result.set_status(phantom.APP_ERROR, error)
 
-            self.logger.info("Completed processing Detections")
-        except FncClientError as e:
-            self.logger.error("Exception occurred while processing Detections")
-            self.logger.error(f"[{e!s}]")
-            self.error_print(f"Unable to retrieve detections. [{e!s}]")
-            return RetVal(action_result.set_status(phantom.APP_ERROR, str(e)), None)
-
-        return action_result.set_status(phantom.APP_SUCCESS, f"Created {rcs + rhs} containers")
+        status = (
+            "Historical backfill pending"
+            if history.get("pending_ranges")
+            else "Detection polling complete"
+        )
+        message = f"{status} ({rcs + rhs} processed)"
+        self.logger.info(message)
+        return action_result.set_status(phantom.APP_SUCCESS, message)
 
     def _handle_fnc_endpoint(self, endpoint: EndpointKey, param: dict):
         self.logger.info(f"Handling {endpoint.value} Request.")
@@ -540,7 +540,7 @@ class FortiNDRCloudConnector(BaseConnector):
         except FncClientError as e:
             self.logger.error(f"{endpoint.value} Request Failed. [{e!s}]")
             request_summary.update({"status": "FAILURE"})
-            request_summary.update({"error": str(e)})
+            request_summary.update({"error": self.logger.redact(str(e))})
             exception = e
 
         return {"response": response, "request_summary": request_summary, "exception": exception}
@@ -582,23 +582,18 @@ class FortiNDRCloudConnector(BaseConnector):
         self.debug_print("Handling get_devices command.")
         action_result = self.add_action_result(ActionResult(dict(param)))
         endpoint = EndpointKey.GET_DEVICES
-        key = "devices"
-
         result = self._handle_fnc_endpoint(endpoint=endpoint, param=param)
-
-        devices = []
-        response = result["response"]
-        if response and key in response:
-            devices = response.pop(key)
+        devices = (result["response"] or {}).get("devices") or {}
+        device_list = devices.get("device_list") or []
 
         summary = {
-            "response_count": len(devices),
+            "response_count": len(device_list),
             "request": endpoint.value,
         }
 
         self.debug_print("Validating result.")
         return self.validate_request(
-            response={"devices": devices["device_list"]},
+            response={"devices": device_list},
             request_summary=result["request_summary"],
             exception=result["exception"],
             summary=summary,

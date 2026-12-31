@@ -4,7 +4,7 @@ Publisher: Fortinet Inc. \
 Connector Version: 1.1.1 \
 Product Vendor: Fortinet Inc. \
 Product Name: FortiNDR Cloud \
-Minimum Product Version: 6.2.1
+Minimum Product Version: 7.0.0
 
 This app allows the use of the information provided by the FortiNDR Cloud Service to perform containment and investigative actions on Splunk SOAR
 
