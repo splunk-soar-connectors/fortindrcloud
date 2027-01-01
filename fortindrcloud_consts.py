@@ -1,4 +1,4 @@
-# File: fortindrcloud_consts.py
+# This source file is fortindrcloud_consts.py.
 #
 # Copyright (c) 2018-2025 Fortinet Inc.
 #

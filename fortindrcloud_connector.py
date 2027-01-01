@@ -1,4 +1,4 @@
-# File: fortindrcloud_connector.py
+# This source file is fortindrcloud_connector.py.
 #
 # Copyright (c) 2018-2025 Fortinet Inc.
 #
@@ -185,8 +185,6 @@ class FortiNDRCloudConnector(BaseConnector):
         rule_secondary_attack_id = detection.get("rule_secondary_attack_id", "")
         rule_url = detection.get("rule_url", "")
 
-        # self.logger.debug(f"Creating Container for detection {uuid}.")
-
         container = {}
         container["name"] = "Fortinet FortiNDR Cloud - "
         container["name"] += rule_name
@@ -208,7 +206,6 @@ class FortiNDRCloudConnector(BaseConnector):
             "fnc_rule_secondary_attack_id": rule_secondary_attack_id,
             "fnc_rule_url": rule_url,
         }
-        # container["run_automation"] = True
 
         return container
 
